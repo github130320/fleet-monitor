@@ -37,7 +37,7 @@ clients = {}
 for van_id in range(1, args.vans + 1):
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"van-{van_id}")
     client.connect_async("127.0.0.1", args.port)
-    client.loop_start()  # paho sends, and resends if needed, in a background thread
+    client.loop_start()  # paho sends in a background thread; TCP resends lost data
     clients[van_id] = client
 
 deadline = time.monotonic() + 30

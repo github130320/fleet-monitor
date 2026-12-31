@@ -1,3 +1,8 @@
 .venv/
 __pycache__/
-data/
+
+# Publish the measurements (CSV) of the final runs, but not logs or trial runs
+data/*
+!data/raw/
+data/raw/*
+!data/raw/*.csv

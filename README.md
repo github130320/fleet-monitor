@@ -7,7 +7,7 @@ Delivery vans keep telling a server where they are. On a bad network, some of th
 ## The two ways of sending
 
 - **UDP** is like shouting a message once. It is fast, but nobody checks that it was heard.
-- **MQTT** is like registered mail. A post office in the middle (the *broker*) passes each message on, and lost data is sent again. It is safer, but can be slower.
+- **MQTT** is like registered mail. A post office in the middle (the *broker*) passes each message on. MQTT runs over TCP, which sends lost data again. It is safer, but can be slower.
 
 ## The short answer
 
@@ -15,7 +15,9 @@ Delivery vans keep telling a server where they are. On a bad network, some of th
 |---|---|---|
 | Messages lost | 10.6% | **0%** |
 | Typical time to arrive (median) | **50 ms** | 149 ms |
-| Slowest message | **51 ms** | 11.4 s |
+| Slowest message in any run | **51 ms** | 11.4 s |
+
+The 11.4 s comes from one of three runs. In the other two, the slowest message took 2.0 s and 2.6 s ([what happened](#why-did-one-message-take-114-seconds)).
 
 - **Use UDP for live positions on a map.** If one is lost, a new one comes a second later.
 - **Use MQTT for events that must not disappear,** such as "parcel delivered".
@@ -57,7 +59,7 @@ sequenceDiagram
     Note over V,R: Position 2 never arrives
 ```
 
-**MQTT:** the lost data is sent again, so it arrives late instead of never.
+**MQTT:** TCP sends the lost data again, so it arrives late instead of never.
 
 ```mermaid
 sequenceDiagram
@@ -66,12 +68,14 @@ sequenceDiagram
     participant R as Receiver
     V--xB: Position 2 (lost)
     Note over V,B: No confirmation comes back
-    V->>B: Position 2 (sent again)
+    V->>B: TCP sends the data again
     B-->>V: Confirmed
     B->>R: Position 2
     R-->>B: Confirmed
     Note over B,R: Position 2 arrives late
 ```
+
+MQTT runs over TCP. In these tests, TCP detects lost packets and sends them again. MQTT QoS 1 adds a confirmation for each message, which matters mainly when a connection breaks. No connection broke in these tests, so that case was not tested.
 
 ### How the tests run
 
@@ -128,6 +132,12 @@ UDP latency only counts messages that arrived, so read it together with the "Los
 
 Throughput (message data received) was about 2.3 kB/s in every test, except UDP with packet loss: 2.2 kB/s in test 4 and 2.1 kB/s in test 5.
 
+### Why did one message take 11.4 seconds?
+
+It happened in Test 5, run 3, to one van. Van 15 sent message 2, and it arrived 11.4 s later. Its messages 3 to 12 were stuck behind it, and all of them arrived within 0.2 s of message 2. Messages from other vans kept arriving during this time, so the problem was on van 15's own connection to the broker.
+
+This fits how TCP works. It delivers data in order, so one missing piece holds back everything after it. If the repeated packet is lost too, TCP waits longer before each new try. I did not record the packets, so this is the likely cause and not a proven one.
+
 All numbers: [summary.csv](results/summary.csv) and [per_run.csv](results/per_run.csv).
 
 ## Files
@@ -157,12 +167,17 @@ sudo systemctl disable --now mosquitto   # so this project can use its own broke
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# Run all tests (about 40 minutes), then draw the graphs
-sudo .venv/bin/python run_tests.py
+# Check my analysis: use my measurements to make the tables and graphs again
 python analyze.py
+
+# Or measure it yourself (about 40 minutes), in a separate folder
+sudo .venv/bin/python run_tests.py --data data/my_runs
+python analyze.py --data data/my_runs --results data/my_results
 ```
 
 `run_tests.py` needs `sudo` because it changes the computer's internal network. It sets it back to normal at the end. If it stops halfway, start it again and it skips the finished runs.
+
+The raw measurements are in [data/raw](data/raw). Each run has two files: `_sent.csv` and `_received.csv`. Times are in nanoseconds, and a message that is only in the first file was lost.
 
 ## Two problems I found
 
@@ -178,3 +193,7 @@ python analyze.py
 - **There were only three runs per test,** and loss is random. In Test 5, UDP lost between 8.8% and 12.0%.
 - **WSL can pause for a moment,** which may explain some single slow messages in tests without packet loss.
 - **I tested one setup:** 20 vans, small messages, MQTT QoS 1, no encryption, and no van losing its connection.
+
+## Next step
+
+Test plain TCP without a broker. This would separate the cost of TCP from the cost of the extra trip.
